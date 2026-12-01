@@ -13,6 +13,7 @@ PySide6>=6.8
 numpy>=1.26
 gmalg>=1.1.2
 tongsuopy>=1.0.1
+cffi>=1.16
 pycryptodome>=3.20
 pypdf>=6.0
 

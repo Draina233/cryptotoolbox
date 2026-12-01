@@ -23,10 +23,22 @@ from .base import PageBase
 LEVEL_OPTIONS = [("2", "二级系统"), ("3", "三级系统"), ("4", "四级系统")]
 
 
+class ScoreValidator(QDoubleValidator):
+    """0~1 的得分校验：最多 4 位小数，避免 QLineEdit 接受超长中间态。"""
+
+    def validate(self, text: str, pos: int):
+        state = super().validate(text, pos)
+        if "." in text and len(text) - text.index(".") - 1 > 4:
+            from PySide6.QtGui import QValidator
+
+            return QValidator.State.Invalid, text, pos
+        return state
+
+
 class ScorePage(PageBase):
     page_id = "score"
     title = "分数计算"
-    subtitle = "勾选适用项并填写 0~1 得分（1=符合，0=不符合，0~1=部分符合；未勾选为不适用），计算总分与符合项数统计。"
+    subtitle = "勾选适用项并填写 0~1 得分，可精确到小数点后 4 位；留空表示暂未填写，不影响已填层面的计算。未勾选为不适用。"
 
     def build_ui(self) -> None:
         header = QFrame()
@@ -147,13 +159,13 @@ class ScorePage(PageBase):
             checkbox.setToolTip(f"{item['name']}（权重 {item['weight']:g}）")
             row.addWidget(checkbox, 1)
             spin = QLineEdit("")
-            spin.setValidator(QDoubleValidator(0.0, 1.0, 3, spin))
+            spin.setValidator(ScoreValidator(0.0, 1.0, 4, spin))
             spin.setFixedWidth(56)
             spin.setFixedHeight(18)
             spin.setFont(small)
             spin.setStyleSheet("padding: 0px 3px;")
             spin.setAlignment(Qt.AlignCenter)
-            spin.setToolTip("符合程度 0~1（1=符合，0=不符合）")
+            spin.setToolTip("符合程度 0~1，可精确到小数点后 4 位（1=符合，0=不符合；留空表示未填写）")
             spin.setEnabled(checkbox.isChecked())
             checkbox.toggled.connect(spin.setEnabled)
             row.addWidget(spin, 0)
@@ -192,9 +204,10 @@ class ScorePage(PageBase):
     # ------------------------------------------------------------ 计算
     def do_calculate(self) -> None:
         level = self._level_key()
-        layers = score.layer_items(level)
-        scores: list[dict[int, float]] = [dict() for _ in layers]
+        scores: list[dict[int, float]] = [dict() for _ in range(len(self._layers))]
+        layer_stats = [{"checked": 0, "filled": 0} for _ in self._layers]
         invalid: list[str] = []
+        missing = 0
         counts = {"符合": 0, "部分符合": 0, "不符合": 0, "不适用": 0}
         for layer in self._layers:
             layer_index = layer["index"]
@@ -203,7 +216,12 @@ class ScorePage(PageBase):
                 if not checkbox.isChecked():
                     counts["不适用"] += 1
                     continue
+                layer_stats[layer_index]["checked"] += 1
                 text = edit.text().strip()
+                if not text:
+                    # 允许留空：不阻断计算，只标记为“未填写”
+                    missing += 1
+                    continue
                 try:
                     value = float(text)
                 except ValueError:
@@ -211,6 +229,7 @@ class ScorePage(PageBase):
                 if value is None or not (0.0 <= value <= 1.0):
                     invalid.append(f"{layer_name}：{checkbox.text()}")
                     continue
+                layer_stats[layer_index]["filled"] += 1
                 scores[layer_index][item_index] = value
                 if value >= 1.0:
                     counts["符合"] += 1
@@ -222,31 +241,51 @@ class ScorePage(PageBase):
             preview = "\n".join("• " + name for name in invalid[:8])
             extra = f"\n……共 {len(invalid)} 项" if len(invalid) > 8 else ""
             QMessageBox.warning(
-                self, "得分未填写或无效",
-                "以下适用项尚未填写有效得分（须为 0~1）：\n" + preview + extra,
+                self, "得分无效",
+                "以下已填写项不是有效的 0~1 得分（可精确到小数点后 4 位）：\n" + preview + extra,
             )
             return
         result = score.compute(level, scores)
         self._stats.setText(
             f"符合 {counts['符合']} 项 · 部分符合 {counts['部分符合']} 项 · "
             f"不符合 {counts['不符合']} 项 · 不适用 {counts['不适用']} 项"
+            + (f" · 未填写 {missing} 项" if missing else "")
         )
         for layer in self._layers:
+            stats = layer_stats[layer["index"]]
             row = result["layers"][layer["index"]]
-            layer["value"].setText(
-                "不适用" if row["status"] == "不适用"
-                else ("参数错误" if row["status"] == "参数错误" else f"{row['score']:.4f}")
-            )
-        if result["status"] != "ok":
-            self._total.setText("总分：无法计算")
+            value_label = layer["value"]
+            value_label.setToolTip("")
+            if stats["checked"] == 0:
+                value_label.setText("不适用")
+            elif stats["filled"] == 0:
+                value_label.setText("未填写")
+            elif row["status"] == "参数错误":
+                value_label.setText("参数错误")
+            else:
+                value_label.setText(f"{row['score']:.4f}")
+                if stats["filled"] < stats["checked"]:
+                    value_label.setToolTip(
+                        f"按已填写 {stats['filled']}/{stats['checked']} 项计算；"
+                        "其余项留空，不计入层面得分。"
+                    )
+        if result["status"] == "ok" and missing == 0:
+            self._total.setText(f"总分：{result['total']:.2f}")
             self._total.setToolTip(
-                "存在参数错误：得分须在 0~1 之间" if result["status"] == "参数错误"
-                else "技术层面或管理层面全部为“不适用”，无法按权重汇总"
+                f"技术 {result['technical']:.4f}×{result['coef'][0]:g} + "
+                f"管理 {result['management']:.4f}×{result['coef'][1]:g}"
+                f" = {result['total']:.2f}（百分制）"
             )
+            self.notify("分数计算完成")
             return
-        self._total.setText(f"总分：{result['total']:.2f}")
-        self._total.setToolTip(
-            f"技术 {result['technical']:.4f}×{result['coef'][0]:g} + 管理 {result['management']:.4f}×{result['coef'][1]:g}"
-            f" = {result['total']:.4f}（百分制）"
-        )
-        self.notify("分数计算完成")
+        self._total.setText("总分：数据不足")
+        missing_layers = [
+            score.LAYER_TITLES[layer["index"]]
+            for layer in self._layers
+            if layer_stats[layer["index"]]["checked"] and not layer_stats[layer["index"]]["filled"]
+        ]
+        tip = "已计算可用的安全层面得分；总分需要全部已勾选项目都有得分"
+        if missing_layers:
+            tip += "。未填写数据的层面：" + "、".join(missing_layers)
+        self._total.setToolTip(tip)
+        self.notify("已计算可用层面；数据不足，未输出总分")

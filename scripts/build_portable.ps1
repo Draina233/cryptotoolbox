@@ -1,6 +1,6 @@
 param(
     [string]$Name = "优悠密评百宝箱",
-    [string]$Version = "2.0.5"
+    [string]$Version = "2.1.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,6 +20,7 @@ Write-Host "== 1/3 使用 PyInstaller 构建免安装目录 =="
     --collect-submodules cryptotoolbox `
     --collect-submodules gmalg `
     --collect-submodules tongsuopy `
+    --hidden-import _cffi_backend `
     --version-file "version_info.txt" `
     --distpath "dist" --workpath "build/pyinstaller" `
     --log-level WARN "run.py"

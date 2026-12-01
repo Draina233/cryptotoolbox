@@ -31,6 +31,32 @@ class ScoreTests(unittest.TestCase):
         status, value = score.layer_score(score.layer_items("2")[0]["items"], {0: 1.5})
         self.assertEqual(status, "参数错误")
 
+    def test_layer_four_decimals_and_partial_items(self):
+        items = score.layer_items("2")[0]["items"]
+        status, value = score.layer_score(items, {0: 0.1234, 1: 1.0})
+        self.assertEqual(status, "ok")
+        self.assertEqual(value, 0.4422)  # 四舍五入到 4 位
+        # 只填一项也按已填写项计算，留空项不参与
+        status, partial = score.layer_score(items, {0: 0.5})
+        self.assertEqual(status, "ok")
+        self.assertEqual(partial, 0.5)
+
+    def test_total_rounded_to_two_decimals(self):
+        scores = self._fill("3", 1.0)
+        for index in range(4):
+            for key in scores[index]:
+                scores[index][key] = 0.3333
+        result = score.compute("3", scores)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["total"], 53.33)
+
+    def test_single_layer_total_unavailable(self):
+        scores = [{} for _ in range(8)]
+        scores[0] = {0: 0.8, 1: 0.9}
+        result = score.compute("2", scores)
+        self.assertEqual(result["status"], "无法计算")
+        self.assertEqual(result["layers"][0]["score"], 0.8364)
+
     def test_weights_match_reference(self):
         layers = score.layer_items("2")
         self.assertEqual([len(layer["items"]) for layer in layers], [2, 4, 3, 6, 3, 4, 4, 1])

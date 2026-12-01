@@ -63,6 +63,47 @@ class UiSmokeTests(unittest.TestCase):
         self.assertLessEqual(len(panel.detail.toPlainText()), 31_000)
         self.assertIn("完整签名数据", report.to_text())
 
+    def test_file_picker_accepts_drop(self):
+        from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+        from PySide6.QtGui import QDropEvent
+
+        from cryptotoolbox.ui.widgets import FilePicker
+
+        picker = FilePicker("选择文件", "所有文件 (*.*)")
+        self.assertTrue(picker.acceptDrops())
+        self.assertTrue(picker.path_edit.acceptDrops() is False)
+        import tempfile
+        from pathlib import Path
+
+        handle, path = tempfile.mkstemp(suffix=".cer")
+        os.close(handle)
+        try:
+            seen = []
+            picker.file_selected.connect(seen.append)
+            mime = QMimeData()
+            mime.setUrls([QUrl.fromLocalFile(path)])
+            event = QDropEvent(QPointF(4, 4), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            picker.dropEvent(event)
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(Path(seen[0]), Path(path))
+            self.assertEqual(Path(picker.file), Path(path))
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def test_score_page_partial_layers(self):
+        self.window.open_page("score")
+        self.app.processEvents()
+        page = self.window.stack.currentWidget()
+        self.assertEqual(page.page_id, "score")
+        first = page._layers[0]["rows"][0][1]
+        self.assertEqual(first.validator().decimals(), 4)
+        first.setText("1.0000")
+        page.do_calculate()
+        self.app.processEvents()
+        self.assertEqual(page._total.text(), "总分：数据不足")
+        self.assertEqual(page._layers[0]["value"].text(), "1.0000")
+        self.assertIn("未填写", page._stats.text())
+
     def test_long_output_wraps(self):
         from PySide6.QtWidgets import QPlainTextEdit
 

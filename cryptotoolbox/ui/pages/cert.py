@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFileDialog
 
 from ...core import cert as certmod
 from ...core import crl as crlmod
-from ...core import der, keys
+from ...core import der, keys, p7b
 from ...core.result import FAIL, PASS, SKIP, UNKNOWN, Report
 from ..widgets import (
     ActionBar,
@@ -28,6 +28,10 @@ from .base import PageBase
 CERT_FORMATS = ["PEM/DER 自动", "十六进制", "Base64"]
 
 
+
+
+def _is_p7b_path(path: str) -> bool:
+    return path.lower().endswith((".p7b", ".p7c"))
 
 
 def _read_cert_file(path: str) -> tuple[str, bool]:
@@ -55,21 +59,21 @@ class CertChainPage(PageBase):
     subtitle = "逐级验签（RSA / ECDSA / SM2）、有效期、CA 基本约束与 pathLen。"
 
     def build_ui(self) -> None:
-        leaf = self.card("终端实体证书", "左侧输入要被验证的证书")
+        leaf = self.card("终端实体证书", "输入要被验证的证书；可直接导入 .p7b 证书链包自动拆分")
         self.leaf_fmt = fmt_combo(CERT_FORMATS)
         leaf.add_row("输入格式", self.leaf_fmt)
         self.leaf_text = TextInput("粘贴 PEM / DER HEX / Base64…", 100, mono=True)
         leaf.add(self.leaf_text)
-        self.leaf_picker = FilePicker("选择证书文件", "证书 (*.pem *.crt *.cer *.der);;所有文件 (*.*)")
+        self.leaf_picker = FilePicker("选择证书文件", "证书/证书链 (*.pem *.crt *.cer *.der *.p7b *.p7c);;所有文件 (*.*)")
         self.leaf_picker.file_selected.connect(self._load_leaf_file)
         leaf.add(self.leaf_picker)
 
-        pool = self.card("证书链（中间 CA / 根 CA）", "可粘贴多个 PEM，顺序任意")
+        pool = self.card("证书链（中间 CA / 根 CA）", "可粘贴多个 PEM，顺序任意；也支持 .p7b 证书链包")
         self.pool_fmt = fmt_combo(CERT_FORMATS)
         pool.add_row("输入格式", self.pool_fmt)
         self.pool_text = TextInput("粘贴中间 CA、根 CA 证书…", 110, mono=True)
         pool.add(self.pool_text)
-        self.pool_picker = FilePicker("追加证书文件", "证书 (*.pem *.crt *.cer *.der);;所有文件 (*.*)",
+        self.pool_picker = FilePicker("追加证书文件", "证书/证书链 (*.pem *.crt *.cer *.der *.p7b *.p7c);;所有文件 (*.*)",
                                       append_text="追加")
         self.pool_picker.file_selected.connect(self._load_pool_file)
         pool.add(self.pool_picker)
@@ -90,13 +94,49 @@ class CertChainPage(PageBase):
         card.add(self.summary)
         return card
 
+    def _append_pool_certs(self, certs) -> None:
+        if not certs:
+            return
+        pems = "\n".join(keys.certificate_to_pem(cert.der) for cert in certs)
+        current = self.pool_text.toPlainText().strip()
+        self.pool_text.setPlainText((current + "\n" + pems).strip())
+        self.pool_fmt.setCurrentText("PEM/DER 自动")
+
     def _load_leaf_file(self, path: str) -> None:
+        if _is_p7b_path(path):
+            try:
+                certs = p7b.load_file(path)
+            except Exception as exc:  # noqa: BLE001
+                self.show_error(exc, "P7B 解析失败")
+                return
+            leaf = p7b.choose_leaf(certs)
+            if leaf is None:
+                # 只有中间/根 CA：全部放入证书链，等待用户另选终端证书
+                self._append_pool_certs(certs)
+                self.notify(f"P7B 仅包含 {len(certs)} 张 CA 证书，已加入证书链；请再选择终端证书")
+                return
+            self.leaf_text.setPlainText(keys.certificate_to_pem(leaf.der))
+            self.leaf_fmt.setCurrentText("PEM/DER 自动")
+            chain = [cert for cert in certs if cert is not leaf]
+            if chain:
+                self._append_pool_certs(chain)
+            self.notify(f"已从 P7B 导入终端证书，并追加 {len(chain)} 张 CA 证书到证书链")
+            return
         text, is_hex = _read_cert_file(path)
         if is_hex:
             self.leaf_fmt.setCurrentText("十六进制")
         self.leaf_text.setPlainText(text)
 
     def _load_pool_file(self, path: str) -> None:
+        if _is_p7b_path(path):
+            try:
+                certs = p7b.load_file(path)
+            except Exception as exc:  # noqa: BLE001
+                self.show_error(exc, "P7B 解析失败")
+                return
+            self._append_pool_certs(certs)
+            self.notify(f"已从 P7B 追加 {len(certs)} 张 CA 证书")
+            return
         text, is_hex = _read_cert_file(path)
         if is_hex:
             self.pool_fmt.setCurrentText("十六进制")

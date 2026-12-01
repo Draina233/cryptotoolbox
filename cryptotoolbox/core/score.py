@@ -4,7 +4,7 @@
 - 每个检测项有权重（0.4/0.7/1.0），得分取 0~1（符合程度）；
 - 层面得分 = Σ(权重 × 得分) / Σ权重（四舍五入 4 位）；无适用项时为“不适用”；
 - 技术层面（物理/网络/设备/应用）按 10/20/10/30 加权，管理层面（制度/人员/建设/应急）按 8/8/8/6 加权；
-- 总分 = (技术加权平均 × 0.7 + 管理加权平均 × 0.3) × 100（四舍五入 4 位后乘 100）。
+- 总分 = (技术加权平均 × 0.7 + 管理加权平均 × 0.3) × 100（技术/管理均值四舍五入 4 位，总分四舍五入 2 位）。
 
 数据来自 E:\\source\\cacscore_v1.0\\cacscore\\Form1.cs（GBK），由脚本解析生成，未手工改动权重。
 """
@@ -36,6 +36,10 @@ LEVEL_TITLES = {"2": "第二级", "3": "第三级", "4": "第四级"}
 
 def round4(value: float) -> float:
     return float(Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+
+def round2(value: float) -> float:
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def layer_items(level: str) -> list[dict]:
@@ -86,9 +90,9 @@ def compute(level: str, scores_by_layer: list[dict[int, float]]) -> dict:
     tech_avg = round4(sum(technical) / technical_weight)
     mgmt_avg = round4(sum(management) / management_weight)
     coef = data["coef"]
-    total = round4(tech_avg * coef[0] + mgmt_avg * coef[1])
+    total = tech_avg * coef[0] + mgmt_avg * coef[1]
     return {
         "status": "ok", "layers": layers,
         "technical": tech_avg, "management": mgmt_avg,
-        "coef": coef, "total": round4(total * 100),
+        "coef": coef, "total": round2(total * 100),
     }

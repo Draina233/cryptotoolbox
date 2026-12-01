@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Iterable, Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -233,12 +233,16 @@ class FilePicker(QWidget):
         super().__init__()
         self._title = title
         self._filters = filters
+        self.setAcceptDrops(True)
+        self.setToolTip("支持把文件直接拖入此区域")
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         self.path_edit = QLineEdit()
         self.path_edit.setReadOnly(True)
         self.path_edit.setPlaceholderText(placeholder)
+        self.path_edit.setAcceptDrops(False)
+        self.path_edit.installEventFilter(self)
         h.addWidget(self.path_edit, 1)
         self.browse_btn = QPushButton("浏览…")
         self.browse_btn.setObjectName("secondary")
@@ -251,6 +255,57 @@ class FilePicker(QWidget):
             self.append_btn.clicked.connect(self._browse)
             h.addWidget(self.append_btn)
         self.file = ""
+
+    def _accepts_drop(self, event) -> bool:
+        if not event.mimeData().hasUrls():
+            return False
+        return any(url.toLocalFile() for url in event.mimeData().urls())
+
+    def _apply_drop(self, event) -> None:
+        for url in event.mimeData().urls():
+            path = url.toLocalFile()
+            if not path:
+                continue
+            import os
+
+            if not os.path.isfile(path):
+                continue
+            self.file = path
+            self.path_edit.setText(path)
+            self.file_selected.emit(path)
+            break
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt 命名
+        if obj is self.path_edit:
+            if event.type() in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
+                if self._accepts_drop(event):
+                    event.acceptProposedAction()
+                    return True
+            elif event.type() == QEvent.Type.Drop:
+                if self._accepts_drop(event):
+                    self._apply_drop(event)
+                    event.acceptProposedAction()
+                    return True
+        return super().eventFilter(obj, event)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if self._accepts_drop(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if self._accepts_drop(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if self._accepts_drop(event):
+            self._apply_drop(event)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, self._title, "", self._filters)
